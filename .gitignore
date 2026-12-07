@@ -17,6 +17,12 @@ __pycache__/
 *.part
 *.mp3
 *.log
-/third_party/
+/third_party/*
+!/third_party/open_rknpu2_lm_infer/
+!/third_party/pocketfft/
+!/third_party/json/
+/third_party/open_rknpu2_lm_infer/target/
 /models/
 /runtime/
+
+*.rkllm

@@ -1,0 +1,73 @@
+[package]
+name = "open_rknpu2_lm_infer"
+version = "0.13.0-rc.1"
+edition = "2024"
+rust-version = "1.95"
+description = "Rust LLM inference on RK3588 using the open RKNPU2 driver"
+license = "AGPL-3.0-only"
+autoexamples = false
+autobins = false
+
+[features]
+default = ["model-llama"]
+all-models = ["model-qwen3", "model-llama", "model-granite", "model-qwen35", "model-minicpmv47"]
+model-qwen3 = []
+model-llama = []
+model-granite = []
+model-qwen35 = []
+model-minicpmv47 = []
+model-ling3tiny = []
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time"] }
+tokio-stream = "0.1"
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+clap = { version = "4", features = ["derive", "env"] }
+ratatui = "0.29"
+crossterm = "0.28"
+tokenizers = { version = "0.22", default-features = false, features = ["onig"] }
+minijinja = { version = "2", features = ["builtins", "json", "loop_controls", "preserve_order"] }
+minijinja-contrib = { version = "2", features = ["pycompat"] }
+memmap2 = "0.9"
+safetensors = "0.6"
+half = "2"
+rand = "0.8"
+rand_chacha = "0.3"
+libc = "0.2"
+rayon = "1"
+regex = "1"
+roxmltree = "0.20"
+base64 = "0.22"
+sha2 = "0.10"
+image = { version = "=0.25.8", default-features = false, features = ["jpeg", "png"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[build-dependencies]
+bindgen = "0.71"
+cmake = "0.1"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+
+[[example]]
+name = "embedding_backbone"
+required-features = ["model-llama"]
+path = "examples/embedding_backbone.rs"
+test = false
+
+[[example]]
+name = "qwen3_asr"
+path = "examples/qwen3_asr.rs"
+required-features = ["model-llama", "model-qwen3"]
