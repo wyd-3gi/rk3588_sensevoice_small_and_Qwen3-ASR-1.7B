@@ -1,0 +1,16 @@
+{
+  "revision": "837db8e992815ff8647eadb709f07067f4bc3a71",
+  "files": {
+    "Linux/aarch64/libkaldi-native-fbank-core.a": "f786c4672bc89bb0e1e3a55ca62031e73587ab5a46d8e7b8192df210011882f6",
+    "include/kaldi-native-fbank/csrc/feature-fbank.h": "4be90549f3df404c71cab527fa9ef7fcc3ec14883c33235dfddde234be36a8ce",
+    "include/kaldi-native-fbank/csrc/feature-functions.h": "b3730eb6c4134f87a4b237773634cfd57482702114262362acd33656055f310b",
+    "include/kaldi-native-fbank/csrc/feature-mfcc.h": "960d6223eb103cfb94a8bed9776f02e5b3c556b2205e361ad1cb2a2fae750067",
+    "include/kaldi-native-fbank/csrc/feature-window.h": "74eac85c879f9c8bf3fdb3f028b7d54b4f647bfa46519c418222a3f821762387",
+    "include/kaldi-native-fbank/csrc/kaldi-math.h": "f4aed12e9e1932b97e47a2b8c33d75b6ab96e31c8d4687ebb61c6ab1783011a8",
+    "include/kaldi-native-fbank/csrc/log.h": "7c0d903d24a2e82c04082379f6b3c86dcc48898d6cceec94f81597790cb97260",
+    "include/kaldi-native-fbank/csrc/mel-computations.h": "e7459a097ff31a369eb68b84409057fa216da7869abab7e9dcee164bb20bb12c",
+    "include/kaldi-native-fbank/csrc/online-feature.h": "3c9fb7b2ffabbee9756d11199901dadcce549637bc8b8de0128751002720d2ae",
+    "include/kaldi-native-fbank/csrc/rfft.h": "17c1c60df087deb84d65065cc0dbf6a364c0d86313b62b3af80aee0e8cc64c59",
+    "include/kaldi-native-fbank/csrc/whisper-feature.h": "b78216570aac8a5e322c3b87e41c0fefbae1d18f5d57087009c6f4a09c4ec4bf"
+  }
+}
