@@ -19,7 +19,7 @@
 
 CER 按字计错，WER 按词计错，MER 按汉字、英文词和数字串计错。评分前统一字符形式和大小写并去除标点，每组用总错误数除以总参考单元数。重叠会议按发言开始时间拼接参考文本，发言顺序会影响分数。
 
-| 场景 | SenseVoice Torch FP32 | SenseVoice RKNN FP16 | Qwen3-ASR-1.7B RKLLM 1.2.3 | Qwen3-ASR-1.7B FP16 | Qwen3-ASR-1.7B W8A8 |
+| 场景 | SenseVoiceSmall Torch FP32 | SenseVoiceSmall RKNN FP16 | Qwen3-ASR-1.7B RKLLM 1.2.3 | Qwen3-ASR-1.7B FP16 | Qwen3-ASR-1.7B W8A8 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 连续中文会议 CER | 34.90% | 34.90% | 30.92% | 30.92% | 31.21% |
 | 中文重叠会议 CER | 36.70% | 36.70% | 33.14% | 32.30% | 33.02% |
@@ -31,7 +31,7 @@ CER 按字计错，WER 按词计错，MER 按汉字、英文词和数字串计�
 
 SenseVoice 使用长录音模式，Qwen 在首段预热后计时。下表为每类录音的汇总结果。
 
-| 场景 | SenseVoice RKNN FP16 | Qwen3-ASR-1.7B RKLLM 1.2.3 | Qwen3-ASR-1.7B FP16 | Qwen3-ASR-1.7B W8A8 |
+| 场景 | SenseVoiceSmall RKNN FP16 | Qwen3-ASR-1.7B RKLLM 1.2.3 | Qwen3-ASR-1.7B FP16 | Qwen3-ASR-1.7B W8A8 |
 | --- | ---: | ---: | ---: | ---: |
 | 连续中文会议 | 0.01806 | 0.577 | 0.553 | 0.428 |
 | 中文重叠会议 | 0.01907 | 0.720 | 0.675 | 0.538 |
