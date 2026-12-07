@@ -5,7 +5,7 @@
 | SenseVoiceSmall | `sensevoice_audio` | RKNN 三核 FP16，支持短音频、长录音和 PCM 准流式 |
 | Qwen3-ASR-1.7B | `qwen3_asr_audio` | RKNN 音频编码器，开放 NPU 解码器，支持 FP16 和 W8A8 |
 
-两个 Demo 的运行步骤均适用于 RK3588 Linux AArch64。模型、音频、主机构建环境和构建产物保存在仓库外。共享 SDK 位于 `2.5.1/`，其中 Linux 和 Android Runtime 分别位于 `linux-aarch64/` 与 `arm64-v8a/`。本文的板端程序和命令按 Linux 验证。
+两个 Demo 的运行步骤均适用于 RK3588 Linux AArch64。模型、音频、主机构建环境和构建产物保存在仓库外。共享 SDK 位于 `2.5.1/`，其中 Linux 和 Android Runtime 分别位于 `linux-aarch64/` 与 `arm64-v8a/`。本文的编译和部署命令适用于 Linux 板端。模型下载和转换在主机执行，板端直接运行原生程序。
 
 ## 1. 板端速度和精度
 
@@ -85,20 +85,72 @@ cat /sys/class/devfreq/*dmc/cur_freq
 
 记录频率为 CPU 大核 2256 MHz、NPU 1000 MHz、DDR 2112 MHz。下文用 `taskset -c 4-7`。SenseVoice 模型和 Qwen 解码器使用 NPU 三核，Qwen 编码器把音频块分配到最多三个 NPU 核。RTF 等于识别用时除以音频时长，越低越快。
 
+下面按 Linux x86_64 主机交叉编译、ADB 部署到 RK3588 Linux 展开。主机需要 Git、FFmpeg、ADB、CMake 3.16 或更新版本和 Linux AArch64 GCC/G++。在同一个主机终端从仓库根目录执行各节命令，以便复用工作目录变量。
+
+```bash
+git clone https://github.com/wyd-3gi/rk3588_sensevoice_small_and_Qwen3-ASR-1.7B.git
+cd rk3588_sensevoice_small_and_Qwen3-ASR-1.7B
+export CROSS_COMPILE=aarch64-linux-gnu-
+command -v "${CROSS_COMPILE}gcc" "${CROSS_COMPILE}g++"
+RUNTIME="$PWD/2.5.1/linux-aarch64/librknnrt.so"
+adb devices
+adb shell 'uname -m; df -h /userdata'
+```
+
+如果用独立工具链，将 `CROSS_COMPILE` 设为包含目录且以 `aarch64-linux-gnu-` 结尾的实际前缀。连接多台设备时，可用 `export ANDROID_SERIAL=设备序列号` 选择目标板。板端运行命令中的部署目录可改成任意有足够空间、可写且允许执行的目录。
+
 ## 3. SenseVoiceSmall
 
-### 3.1 模型与运行资产
+### 3.1 下载权重、导出 ONNX 和转换 RKNN
 
-按 [主机资产准备](docs/model-assets.md#1-sensevoicesmall) 生成 `sensevoice-fp16.rknn`、`frontend.bin`、`tokens.txt` 和官方样本，并下载 fbank 库。已有资产时可直接开始编译部署。
+从 FunAudioLLM 的 SenseVoiceSmall 获取权重。下载脚本固定上游版本并校验模型文件，同时下载五语官方音频。导出使用 Python 3.10 和 PyTorch 2.8.0 CPU。RKNN 转换使用仓库内的 Toolkit2 2.5.1 wheel，需要 Linux x86_64 的 Python 3.8。其他导出依赖由 `requirements-export.txt` 固定。 [SenseVoiceSmall 权重](https://huggingface.co/FunAudioLLM/SenseVoiceSmall)
+
+```bash
+WORK=$(realpath -m ../sensevoice-work)
+mkdir -p "$WORK"
+python3.10 -m venv "$WORK/export-env"
+python3.8 -m venv "$WORK/convert-env"
+EXPORT_PY="$WORK/export-env/bin/python"
+RKNN_PY="$WORK/convert-env/bin/python"
+"$EXPORT_PY" -m pip install torch==2.8.0 torchaudio==2.8.0 \
+  --index-url https://download.pytorch.org/whl/cpu
+"$EXPORT_PY" -m pip install -r requirements-export.txt
+"$RKNN_PY" -m pip install 2.5.1/rknn_toolkit2-2.5.1-cp38-cp38-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+```
+
+下载权重和音频，生成前处理配置、词表和用于编译的 fbank 库。
+
+```bash
+"$EXPORT_PY" python/download.py "$WORK"
+for lang in zh en ja ko yue; do
+  ffmpeg -y -i "$WORK/audio/$lang.mp3" -ar 16000 -ac 1 -c:a pcm_s16le \
+    "$WORK/audio/official_$lang.wav"
+done
+"$EXPORT_PY" python/prepare_assets.py "$WORK/checkpoint" "$WORK/assets"
+"$EXPORT_PY" python/prepare_frontend.py "$WORK/assets/metadata.json" \
+  "$WORK/assets/embedding_matrix.npy" "$WORK/assets/frontend.bin"
+"$EXPORT_PY" python/download_fbank.py "$WORK/deps/kaldi_native_fbank"
+```
+
+生成示例输入，导出 ONNX opset 13，再转换成 RK3588 FP16 RKNN。
+
+```bash
+"$EXPORT_PY" python/prepare_inputs.py "$WORK/assets/metadata.json" "$WORK/assets" \
+  "$WORK/inputs" "$WORK/audio/official_zh.wav"
+"$EXPORT_PY" python/export.py "$WORK/checkpoint" "$WORK/models/sensevoice-native.onnx" \
+  --metadata "$WORK/assets/metadata.json" \
+  --input "$WORK/inputs/official_zh/input.npy" --native-logits
+"$RKNN_PY" python/convert.py "$WORK/models/sensevoice-native.onnx" \
+  "$WORK/models/sensevoice-fp16.rknn"
+```
+
+导出时会校验 Torch 与 ONNX 的预测一致性，并写出 `$WORK/models/sensevoice-native.validation.json`。板端使用最终的 `sensevoice-fp16.rknn`、`frontend.bin` 和 `tokens.txt`。
 
 ### 3.2 编译 C++ 程序
 
 主机需要 CMake 3.16 或更新版本和 Linux AArch64 C++17 编译器。下例从仓库根目录交叉编译，已验证 GCC 11.3.1。在板上原生编译时可省略系统名称、处理器和交叉编译器三个参数。
 
 ```bash
-WORK=$(realpath -m ../sensevoice-work)
-RUNTIME="$PWD/2.5.1/linux-aarch64/librknnrt.so"
-CROSS_COMPILE=/path/to/toolchain/bin/aarch64-linux-gnu-
 cmake -S . -B "$WORK/build" \
   -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
   -DCMAKE_CXX_COMPILER="${CROSS_COMPILE}g++" -DCMAKE_BUILD_TYPE=Release \
@@ -110,7 +162,7 @@ cmake --build "$WORK/build" --parallel 4 --target sensevoice_audio sensevoice_be
 
 ### 3.3 部署与运行
 
-将以下文件复制到 RK3588 Linux，并使用仓库提供的 Linux Runtime。
+在主机将程序、模型、词表和示例音频通过 ADB 复制到 RK3588 Linux。
 
 ```text
 sensevoice/
@@ -122,19 +174,38 @@ sensevoice/
 └── lib/librknnrt.so
 ```
 
-`frontend.bin` 和 `tokens.txt` 在 `$WORK/assets/`，程序在 `$WORK/build/`，模型在 `$WORK/models/`。板端执行：
+在主机执行以下命令。若要做第 3.4 节的对比验证，也将 `$WORK/build/sensevoice_bench` 复制过去。
 
 ```bash
-cd /path/to/sensevoice
+SV_BOARD=/userdata/asr-demo/sensevoice
+adb shell "mkdir -p '$SV_BOARD/lib'"
+adb push "$WORK/build/sensevoice_audio" "$WORK/models/sensevoice-fp16.rknn" \
+  "$WORK/assets/frontend.bin" "$WORK/assets/tokens.txt" "$WORK/audio/official_zh.wav" "$SV_BOARD/"
+adb push "$RUNTIME" "$SV_BOARD/lib/"
+adb shell "chmod +x '$SV_BOARD/sensevoice_audio'"
+adb shell
+```
+
+进入板端 Shell 后运行官方中文样本。
+
+```bash
+cd /userdata/asr-demo/sensevoice
 export LD_LIBRARY_PATH="$PWD/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export RKNN_LOG_LEVEL=1
 taskset -c 4-7 ./sensevoice_audio sensevoice-fp16.rknn official_zh.wav \
   frontend.bin tokens.txt /dev/null 7 15 native
 ```
 
-参考测速使用 CPU4–7，CPU 2256 MHz、NPU 1000 MHz、DDR 2112 MHz。`/dev/null` 跳过保存前处理张量。参数 `7` 使用 NPU 三核，`15` 表示预热后测量十五轮。热态耗时包含音频前处理、推理和解码，测量区间从读完 WAV 后开始，到写出结果文件前结束。
+官方中文样本的 `TEXT` 包含「开放时间早上9点至下午5点」，随后输出耗时和 RTF。`/dev/null` 跳过保存前处理张量。参数 `7` 使用 NPU 三核，`15` 表示预热后测量十五轮。热态计时覆盖音频前处理、推理和解码。
 
-默认只处理前十秒。完整长录音加 `--long`：
+默认识别 WAV 的前十秒。使用自己的录音时，先在主机执行以下命令。
+
+```bash
+ffmpeg -i input.m4a -ar 16000 -ac 1 -c:a pcm_s16le "$WORK/meeting.wav"
+adb push "$WORK/meeting.wav" "$SV_BOARD/"
+```
+
+回到板端部署目录，添加 `--long` 识别完整录音。
 
 ```bash
 taskset -c 4-7 ./sensevoice_audio sensevoice-fp16.rknn meeting.wav \
@@ -145,12 +216,12 @@ taskset -c 4-7 ./sensevoice_audio sensevoice-fp16.rknn meeting.wav \
 
 #### PCM 准流式识别
 
-`--stream` 从标准输入持续读取 **16 kHz、单声道、有符号 16 位小端 PCM**（不含 WAV 文件头）。在主机用 FFmpeg 按实时速度回放，通过 ADB 将 PCM 送到板端。先把命令中的板端目录替换为实际部署路径。
+`--stream` 从标准输入持续读取 **16 kHz、单声道、有符号 16 位小端 PCM**（不含 WAV 文件头）。在主机用 FFmpeg 按实时速度回放，通过 ADB 将 PCM 送到板端。先退出板端 Shell，再在主机执行。
 
 ```bash
 ffmpeg -hide_banner -loglevel error -re -i "$WORK/audio/official_en.wav" \
   -f s16le -acodec pcm_s16le -ar 16000 -ac 1 - | \
-  adb shell -T 'cd /path/to/sensevoice && LD_LIBRARY_PATH=./lib RKNN_LOG_LEVEL=1 \
+  adb shell -T 'cd /userdata/asr-demo/sensevoice && LD_LIBRARY_PATH=./lib RKNN_LOG_LEVEL=1 \
     taskset -c 4-7 ./sensevoice_audio --stream sensevoice-fp16.rknn \
     frontend.bin tokens.txt 7 6000'
 ```
@@ -171,22 +242,41 @@ arecord -q -t raw -f S16_LE -r 16000 -c 1 | \
 
 ### 3.4 检查识别结果
 
-使用 [FP32 参考对比](docs/model-assets.md#15-检查识别结果) 复测五语样本。
+使用 [FP32 参考对比](docs/model-assets.md#1-检查识别结果) 复测五语样本。
 
 ## 4. Qwen3-ASR-1.7B
 
-### 4.1 模型与运行资产
+### 4.1 下载 RKNN 编码器并转换解码器权重
 
-按 [主机资产准备](docs/model-assets.md#2-qwen3-asr-17b) 获取音频编码器并生成所选精度的解码器权重、词表和滤波器。 [Qwen 原始权重](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) · [公开 RKNN 编码器](https://huggingface.co/happyme531/Qwen3-ASR-1.7B-RKLLM)
+音频侧使用上游已发布的 RKNN 编码器 `audio_encoder.rknn`。文本侧从 Qwen 的原始权重生成开放解码器读取的 safetensors，支持 FP16、W8A8 和仅词表头 W8A8。三个精度共用同一个编码器和前处理资产。 [Qwen 原始权重](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) · [公开 RKNN 编码器](https://huggingface.co/happyme531/Qwen3-ASR-1.7B-RKLLM)
+
+在主机使用 Python 3.10 和 PyTorch 2.8.0 CPU。以下命令先准备 FP16。要生成其他精度，将 `QPRECISION` 改为 `w8a8` 或 `w8-head`，再执行权重准备命令。各精度的输出目录需为新目录。
+
+```bash
+QWORK=$(realpath -m ../qwen3-asr-work)
+mkdir -p "$QWORK"
+python3.10 -m venv "$QWORK/export-env"
+QPY="$QWORK/export-env/bin/python"
+"$QPY" -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+"$QPY" -m pip install -r qwen3_asr/requirements-prepare.txt
+"$QPY" qwen3_asr/download.py "$QWORK"
+ffmpeg -y -i "$QWORK/published/long_test.wav" -ar 16000 -ac 1 -c:a pcm_s16le \
+  "$QWORK/long_test_16k.wav"
+```
+
+```bash
+QPRECISION=fp16
+"$QPY" qwen3_asr/prepare.py "$QWORK/torch" "$QWORK/$QPRECISION" \
+  --assets "$QWORK/assets" --precision "$QPRECISION"
+```
+
+下载脚本固定上游版本并校验主要模型文件的 SHA-256。准备完成后，`$QWORK/published/rknn/audio_encoder.rknn` 为音频编码器，`$QWORK/$QPRECISION/` 包含解码器配置、索引和所有权重分片，`$QWORK/assets/` 包含词表和 Mel 滤波器。
 
 ### 4.2 编译 C++ 入口和开放解码器
 
 C++ 入口通过 RKNN C API 运行音频编码器，FFT 和 JSON 使用仓库内的 RKNN3 Model Zoo 头文件。开放解码器位于 `third_party/`，Cargo 依赖由 `Cargo.lock` 固定。编译需要 Rust 1.95.0、libclang、CMake 和 Linux AArch64 GCC/G++。 [RKNN3 Model Zoo](https://github.com/airockchip/rknn3-model-zoo) · [开放解码器](https://github.com/happyme531/open_rknpu2_lm_infer) · [原生 MatMul](https://github.com/happyme531/rknpu2_matmul_open)
 
 ```bash
-QWORK=$(realpath -m ../qwen3-asr-work)
-RUNTIME="$PWD/2.5.1/linux-aarch64/librknnrt.so"
-export CROSS_COMPILE=/path/to/toolchain/bin/aarch64-linux-gnu-
 rustup toolchain install 1.95.0
 rustup target add --toolchain 1.95.0 aarch64-unknown-linux-gnu
 cmake -S . -B "$QWORK/build" \
@@ -201,7 +291,7 @@ bash qwen3_asr/build.sh "$QWORK/build"
 
 ### 4.3 部署与运行
 
-将 `$QWORK/build/` 中的两个程序及 OpenMP 库、`$QWORK/published/rknn/audio_encoder.rknn`、测试音频、所选解码器目录和 `assets/` 复制到板端。把 Linux AArch64 Runtime 放在 `lib/`。程序需要可写的临时目录，可用 `TMPDIR` 指定。
+复制完整的解码器目录，保留配置、索引和权重文件名。每个解码器目录需要数 GB 空间。程序还需要一个可写临时目录，可用 `TMPDIR` 指定。
 
 ```text
 qwen3-asr/
@@ -218,15 +308,30 @@ qwen3-asr/
     └── librknnrt.so
 ```
 
+在主机运行以下命令。主机交叉编译生成的 `libgomp.so.1` 随程序部署。在板端原生编译时，使用板端系统的 OpenMP 库。
+
 ```bash
-cd /path/to/qwen3-asr
+QW_BOARD=/userdata/asr-demo/qwen3-asr
+adb shell "mkdir -p '$QW_BOARD/lib'"
+adb push "$QWORK/build/qwen3_asr_audio" "$QWORK/build/qwen3_asr" \
+  "$QWORK/published/rknn/audio_encoder.rknn" "$QWORK/long_test_16k.wav" "$QW_BOARD/"
+adb push "$QWORK/assets" "$QWORK/$QPRECISION" "$QW_BOARD/"
+adb push "$RUNTIME" "$QWORK/build/lib/libgomp.so.1" "$QW_BOARD/lib/"
+adb shell "chmod +x '$QW_BOARD/qwen3_asr_audio' '$QW_BOARD/qwen3_asr'"
+adb shell
+```
+
+进入板端 Shell 后运行测试音频。下例使用 FP16。若部署的是 `w8a8/` 或 `w8-head/`，将 `--decoder fp16` 改成对应目录。
+
+```bash
+cd /userdata/asr-demo/qwen3-asr
 export LD_LIBRARY_PATH="$PWD/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export RKNN_LOG_LEVEL=1
 taskset -c 4-7 ./qwen3_asr_audio long_test_16k.wav \
   --encoder audio_encoder.rknn --decoder fp16 --assets assets
 ```
 
-输入为 16 kHz 单声道 PCM16 WAV。切换精度时改用 `--decoder w8a8` 或 `--decoder w8-head`。默认整段识别，超长录音可用 `--segment-seconds 10`，也可用 `--segments` 读取 JSON 样本区间列表，区间左闭右开，连续覆盖整段音频。程序以 JSON 输出识别文本、RTF、各段结果和模型加载时间。`--repeats 3` 可取三轮中位数。达到生成上限时，程序仍输出 JSON，并返回退出码 3。
+运行成功时输出 JSON，其中 `text` 是转写，`rtf` 是实时率，`capped_segments: 0` 表示各段均正常结束。输入为 16 kHz 单声道 PCM16 WAV。默认整段识别，超长录音可用 `--segment-seconds 10`，也可用 `--segments` 读取 JSON 样本区间列表，区间左闭右开，连续覆盖整段音频。程序以 JSON 输出识别文本、RTF、各段结果和模型加载时间。`--repeats 3` 可取三轮中位数。达到生成上限时，程序仍输出 JSON，并返回退出码 3。
 
 ## 5. 源码来源与许可证
 
